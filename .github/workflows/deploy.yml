@@ -79,7 +79,7 @@ jobs:
       - name: Pick the saved builds to show and copy
         run: python -u tools/savedbuilds.py
         continue-on-error: true
-        timeout-minutes: 10
+        timeout-minutes: 20
 
       # Reddit often rate-limits GitHub's servers; never let it hold up publishing the site.
       - name: Refresh community balance talk
