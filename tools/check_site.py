@@ -65,6 +65,9 @@ def problems(snap, now):
         found.append(f"only {len(tops.get('heroes') or {})} heroes have a meta build")
     elif hours(tops.get("updated")) > MAX_AGE_HOURS:
         found.append(f"the meta builds were last rebuilt {hours(tops.get('updated')):.0f} hours ago")
+    saved = sum(bool(tb.get("saved")) for tb in (tops.get("heroes") or {}).values())
+    if tops.get("heroes") and saved < 0.8 * len(tops["heroes"]):
+        found.append(f"only {saved} of {len(tops['heroes'])} heroes have a saved in-game build to show and copy")
     counters = snap.get("counters") or {}
     empty = sorted(kind for kind, items in (counters.get("types") or {}).items() if not items)
     if not counters.get("types"):

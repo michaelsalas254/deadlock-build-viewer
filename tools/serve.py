@@ -34,6 +34,7 @@ MATCHES = os.path.join(ROOT, "data", "matches.json")
 sys.path.insert(0, TOOLS)
 import community  # noqa: E402
 import matches  # noqa: E402
+import savedbuilds  # noqa: E402
 import topbuilds  # noqa: E402
 from vpk import DEFAULT_GAME_DIR  # noqa: E402
 
@@ -171,6 +172,7 @@ def main():
                 print(f"Couldn't refresh the match sample ({err}).")
             try:
                 topbuilds.refresh(ROOT)
+                savedbuilds.refresh(ROOT)
             except Exception as err:  # keep serving the last good builds
                 print(f"Couldn't refresh the top players' builds ({err}).")
             time.sleep(CHECK_EVERY_SECONDS)

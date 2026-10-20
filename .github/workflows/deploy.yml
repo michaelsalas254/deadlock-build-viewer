@@ -75,6 +75,12 @@ jobs:
         run: python -u tools/topbuilds.py
         continue-on-error: true
 
+      # The meta build pages show (and copy) the saved in-game build closest to top players' items.
+      - name: Pick the saved builds to show and copy
+        run: python -u tools/savedbuilds.py
+        continue-on-error: true
+        timeout-minutes: 10
+
       # Reddit often rate-limits GitHub's servers; never let it hold up publishing the site.
       - name: Refresh community balance talk
         run: python -u tools/community.py --max-age-hours 6

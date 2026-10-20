@@ -1185,14 +1185,16 @@ const loadHeroPick = (heroId, rank) => once(`heroPick:${heroId}:${rank}`, async 
 });
 
 async function metaBuildId(heroId) {
-  return (await loadHeroPick(heroId, HOME.rank))?.build.hero_build_id ?? null;
+  const saved = (await loadTopBuilds().catch(() => null))?.heroes?.[heroId]?.saved?.id;
+  return saved ?? (await loadHeroPick(heroId, HOME.rank))?.build.hero_build_id ?? null;
 }
 
 /* top players' meta builds */
 
 // Meta builds learned from what Ascendant+ players actually buy (tools/topbuilds.py): the playstyle
 // they win with, its core items in real buy order split by game phase, and the common situational
-// picks. Shown in the same shop layout, with the closest saved build to copy in-game.
+// picks. The page shows the saved in-game build closest to it (tools/savedbuilds.py), so what you
+// copy is exactly what you see; without one, the items themselves.
 const loadTopBuilds = () => once('topBuilds', () => getJSON('data/top_builds.json').catch(() => null));
 const STYLE_NAMES = { gun: 'Gun', spirit: 'Spirit', hybrid: 'Hybrid' };
 const mmss = s => `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, '0')}`;
@@ -1209,31 +1211,6 @@ const loadTopAbilityOrder = heroId => once(`topAo:${heroId}`, async () => {
     seen.add(id);
     return { ability_id: id, currency_type: unlock ? 2 : 1 };
   });
-});
-
-// The saved community build closest to the top players' build: how much of the core it covers,
-// minus main items that top players rarely buy, and minus items whose buyers measurably lose more.
-// Readable builds win ties.
-const closestSavedBuild = (heroId, tb) => once(`closest:${heroId}`, async () => {
-  const [recent, stats] = await Promise.all([loadRecentBuilds(heroId).catch(() => []), loadBuildStats(heroId, 'all').catch(() => [])]);
-  const known = new Set(recent.map(e => e.hero_build.hero_build_id));
-  const played = stats.filter(r => r.matches >= 20 && !known.has(r.hero_build_id)).sort((a, b) => b.matches - a.matches).slice(0, 8);
-  const entries = [...recent, ...(await Promise.all(played.map(r => loadBuild1(r.hero_build_id).catch(() => null)))).filter(Boolean)];
-  const core = topCore(tb);
-  const common = new Set([...core, ...tb.situational].map(s => s.id));
-  let best = null;
-  for (const e of entries) {
-    const cats = e.hero_build.details?.mod_categories ?? [];
-    const all = new Set(cats.flatMap(c => c.mods ?? []).map(m => m.ability_id));
-    const main = cats.filter(c => !c.optional).flatMap(c => c.mods ?? []).map(m => m.ability_id);
-    const covered = core.filter(s => all.has(s.id)).length;
-    const offMeta = main.filter(id => !common.has(id)).length;
-    const losers = main.filter(id => (tb.impacts?.[id] ?? 0) <= -0.02);
-    const readable = cats.every(c => /^[a-z#][\w '&+#-]{2,40}$/i.test(c.name ?? '') && !/untitled/i.test(c.name));
-    const score = covered / Math.max(1, core.length) - (0.5 * offMeta) / Math.max(1, main.length) - 0.15 * losers.length + (readable ? 0.02 : 0);
-    if (!best || score > best.score) best = { score, covered, total: core.length, losers, build: e.hero_build, favorites: e.num_favorites ?? 0 };
-  }
-  return best;
 });
 
 function topBuildObject(hero, tb, abilityOrder, updated, heroNames) {
@@ -1292,19 +1269,42 @@ async function loadTopBuild(heroId) {
       $('#build > .shop-panel')?.prepend(renderPlaySummary(build));
       hideStatus();
     };
-    // With the snapshot, the items and notes draw at once; the ability order, the closest saved
-    // build and the duel matchups follow when the full game data has downloaded.
+    // The meta build is a real saved build (the one closest to what top players buy), shown exactly
+    // as the game shows it, so Copy Build gives the same build in-game. The snapshot's copy draws at
+    // once; the latest version replaces it if its author has changed it since.
+    const saved = tb.saved;
+    if (saved?.build) {
+      const top = { tb, tops, patch, saved };
+      if (listed && !fastAssets.full) {
+        if (!state.assets?.full) state.assets = fastAssets;
+        Object.assign(state, { tags: new Map(), hero: listed, heroNames, versions: [{ ...saved.build, metaPick: true }], favorites: saved.favorites, author: null, top, partial: true });
+        show(state.versions[0]);
+      }
+      const [assets, tags, hero, latest] = await Promise.all([
+        loadAssets(), loadTags().catch(() => new Map()), loadHero(heroId), loadBuild1(saved.id).catch(() => null)]);
+      if (seq !== requestSeq) return;
+      const build = { ...(latest?.hero_build ?? saved.build), metaPick: true };
+      Object.assign(state, { assets, tags, hero, heroNames, versions: [build], favorites: latest?.num_favorites ?? saved.favorites, author: null, top, partial: false });
+      show(build);
+      loadAuthor(build.author_account_id).then(author => {
+        if (seq !== requestSeq || !author) return;
+        state.author = author;
+        $('#author')?.replaceWith(renderAuthor());
+      }).catch(() => {});
+      return;
+    }
+    // No saved build is close enough: show the top players' items themselves (nothing to copy).
     if (listed && !fastAssets.full) {
       if (!state.assets?.full) state.assets = fastAssets;
       const preview = topBuildObject(listed, tb, [], tops.updated, heroNames);
-      Object.assign(state, { tags: new Map(), hero: listed, heroNames, versions: [preview], favorites: null, author: null, top: { tb, tops, patch, pending: true }, partial: true });
+      Object.assign(state, { tags: new Map(), hero: listed, heroNames, versions: [preview], favorites: null, author: null, top: { tb, tops, patch }, partial: true });
       show(preview);
     }
-    const [assets, tags, hero, abilityOrder, closest] = await Promise.all([
-      loadAssets(), loadTags().catch(() => new Map()), loadHero(heroId), loadTopAbilityOrder(heroId), closestSavedBuild(heroId, tb).catch(() => null)]);
+    const [assets, tags, hero, abilityOrder] = await Promise.all([
+      loadAssets(), loadTags().catch(() => new Map()), loadHero(heroId), loadTopAbilityOrder(heroId)]);
     if (seq !== requestSeq) return;
     const build = topBuildObject(hero, tb, abilityOrder, tops.updated, heroNames);
-    Object.assign(state, { assets, tags, hero, heroNames, versions: [build], favorites: null, author: null, top: { tb, closest, tops, patch }, partial: false });
+    Object.assign(state, { assets, tags, hero, heroNames, versions: [build], favorites: null, author: null, top: { tb, tops, patch }, partial: false });
     show(build);
   } catch (err) {
     if (seq !== requestSeq) return;
@@ -1446,11 +1446,13 @@ function topBuildBlock(hero, tb) {
   const open = e => { e.preventDefault(); goTop(hero.id); };
   return [
     el('div', { class: 'hc-label', text: 'Meta build' }),
-    el('a', { class: 'hc-build-name', href: `?top=${hero.id}`, onclick: open, text: `Top Players’ ${STYLE_NAMES[tb.style]} Build` }),
+    el('a', { class: 'hc-build-name', href: `?top=${hero.id}`, onclick: open, text: tb.saved ? tb.saved.name : `Top Players’ ${STYLE_NAMES[tb.style]} Items` }),
     el('div', { class: 'hc-meta' },
-      el('span', { class: tb.wins / tb.games >= tb.heroWinRate ? 'hc-good' : null, title: `Ascendant+ players with this playstyle won ${tb.wins} of ${tb.games} games`, text: `Won ${pct1(tb.wins / tb.games)} of ${fmtNum(tb.games)} Ascendant+ games` }),
-      el('span', { text: `${fmtNum(tb.players)} players` })),
+      tb.saved && el('span', { title: `The saved build closest to what top players buy: it has ${tb.saved.covered} of the ${tb.saved.total} items they build around`, text: `Has ${tb.saved.covered}/${tb.saved.total} of top players’ core` }),
+      el('span', { class: tb.wins / tb.games >= tb.heroWinRate ? 'hc-good' : null, title: `Ascendant+ players with this playstyle won ${tb.wins} of ${tb.games} games`, text: `${STYLE_NAMES[tb.style]} style won ${pct1(tb.wins / tb.games)} of ${fmtNum(tb.games)} Ascendant+ games` })),
     el('div', { class: 'hc-actions' },
+      tb.saved && el('button', { class: 'hc-id', type: 'button', title: 'Copy the build ID to search for it in the in-game build browser: you get exactly the build shown', onclick: e => copyBuildId(e, tb.saved.id) },
+        el('span', { text: 'ID' }), el('b', { text: tb.saved.id })),
       el('a', { class: 'pill hc-open', href: `?top=${hero.id}`, onclick: open, text: 'Open' })),
   ];
 }
@@ -2985,7 +2987,8 @@ function render(build) {
 
   const url = new URL(location.href);
   url.searchParams.delete('v');
-  if (build.synthetic) {
+  // A hero's meta build keeps its ?top= address, so the link always leads to the current pick.
+  if (build.synthetic || build.metaPick) {
     url.searchParams.delete('id');
     url.searchParams.set('top', build.hero_id);
   } else {
@@ -3056,16 +3059,11 @@ function renderHeader(b) {
       copyButton(b)));
 }
 
-// Saved builds copy their own ID. The top players' build isn't saved in the game, so it copies the
-// saved build closest to it.
+// Saved builds copy their own ID, so what's copied is exactly what's shown. The top players' item
+// list on its own isn't saved in the game, so it has nothing to copy.
 function copyButton(b) {
-  const closest = b.synthetic ? state.top?.closest : null;
-  const id = b.synthetic ? closest?.build.hero_build_id : b.hero_build_id;
-  if (!id) return null;
-  const title = b.synthetic
-    ? `Copy build ID ${id}: “${closest.build.name}”, the saved build closest to this one (has ${closest.covered} of ${closest.total} core items)${skipText(closest)}`
-    : `Copy build ID ${id} for the in-game build browser`;
-  return el('button', { class: 'pill', type: 'button', title, onclick: e => copyBuild(e, id), text: 'Copy Build' });
+  if (b.synthetic || !b.hero_build_id) return null;
+  return el('button', { class: 'pill', type: 'button', title: `Copy build ID ${b.hero_build_id} for the in-game build browser: you get exactly this build`, onclick: e => copyBuild(e, b.hero_build_id), text: 'Copy Build' });
 }
 
 function renderInfo(b) {
@@ -3079,6 +3077,7 @@ function renderInfo(b) {
       isLocal(logo)
         ? el('div', { class: 'hero-logo', role: 'img', 'aria-label': hero?.name ?? '', style: `--logo:url("${logo}")` })
         : el('div', { class: 'hero-text', text: hero?.name ?? `Hero ${b.hero_id}` }),
+      b.metaPick && el('p', { class: 'info-desc' }, el('b', { text: 'Meta build. ' }), metaPickText()),
       b.description && el('p', { class: 'info-desc', text: b.description }),
       el('div', { class: 'meta' },
         renderAuthor(),
@@ -3088,18 +3087,20 @@ function renderInfo(b) {
       renderTags(b)));
 }
 
-// Items in the copied saved build that top players' data says to leave out.
-function skipText(closest) {
-  const names = (closest?.losers ?? []).map(id => {
-    const impact = state.top?.tb.impacts?.[id];
-    return `${state.assets.byId.get(Number(id))?.name ?? 'an item'}${impact != null ? ` (buyers win ${signedPct(impact)})` : ''}`;
-  });
-  return names.length ? `. Skip its ${listText(names)}` : '';
+// Why this saved build is the hero's meta build.
+function metaPickText() {
+  const { tb, tops, saved } = state.top ?? {};
+  if (!tb || !saved) return '';
+  const hero = state.hero?.name ?? 'this hero';
+  const when = (tops.heroSince?.[state.hero?.id] ?? tops.sincePatch) ? 'since the latest patch' : `over the last ${tops.days} days`;
+  return `Of the saved ${hero} builds in the game, this is the closest to what Ascendant and Eternus players actually buy (${STYLE_NAMES[tb.style].toLowerCase()} style, ${fmtNum(tb.games)} games ${when}): `
+    + `it has ${saved.covered} of their ${saved.total} core items, ${saved.order >= 0.85 ? 'in nearly the same order' : 'mostly in the same order'}. `
+    + 'Copy Build gives you exactly this build in-game.';
 }
 
 // Where the top players' build comes from, and the saved build to use in-game.
 function renderTopInfo(b, images, logo) {
-  const { tb, closest, tops } = state.top;
+  const { tb, tops } = state.top;
   const hero = state.hero;
   const styleLine = Object.entries(tb.styles).sort((a, c) => c[1].games - a[1].games)
     .map(([k, s]) => `${STYLE_NAMES[k]} ${pct(s.share)} of games, ${pct1(s.wins / s.games)} won`).join(' · ');
@@ -3113,9 +3114,7 @@ function renderTopInfo(b, images, logo) {
         `Top players split by playstyle (${styleLine}); this is the ${STYLE_NAMES[tb.style].toLowerCase()} style, the one they win with most, from ${fmtNum(tb.games)} games by ${fmtNum(tb.players)} players. ` +
         'Core items are the ones at least half of them buy, in the order they buy them; situational items are bought by 15–50%.' }),
       el('div', { class: 'meta' },
-        closest
-          ? el('span', {}, 'Closest saved build: ', el('strong', { text: closest.build.name }), ` (ID `, el('strong', { class: 'num', text: closest.build.hero_build_id }), `, has ${closest.covered} of ${closest.total} core items${skipText(closest)}). Copy Build copies it for the in-game browser.`)
-          : el('span', { text: state.top.pending ? 'Finding the closest saved build to copy…' : 'No saved build is close enough to copy yet.' }),
+        el('span', { text: 'No build saved in the game is close enough to these items yet, so there is nothing to copy: build it in-game from this list.' }),
         el('span', { text: `Updated ${relativeDay(tops.updated)}` }))));
 }
 
@@ -3216,7 +3215,7 @@ function renderPlaySummary(b) {
   const rows = [];
   const row = (label, ...content) => rows.push(el('dt', { text: label }), el('dd', {}, ...content));
 
-  const patch = b.synthetic ? state.top?.patch : null;
+  const patch = b.synthetic || b.metaPick ? state.top?.patch : null;
   if (patch) {
     row('Just patched', el('span', { class: 'ps-patch' }, `${patch.title}: ${patch.lines.slice(0, 3).join('; ')}${patch.lines.length > 3 ? `; and ${patch.lines.length - 3} more` : ''}. `,
       el('a', { href: patch.link, target: '_blank', rel: 'noopener', text: 'Patch notes' })));
@@ -3259,7 +3258,7 @@ function renderPlaySummary(b) {
     if (against && item && !swaps.has(item.id)) swaps.set(item.id, summaryChip(item, `vs ${against}`));
   }
   // Top players' builds carry measured counters and items to skip instead of author notes.
-  const top = b.synthetic ? state.top?.tb : null;
+  const top = b.synthetic || b.metaPick ? state.top?.tb : null;
   for (const m of top?.matchups ?? []) {
     const enemy = HOME.heroes?.find(h => h.id === m.enemy)?.name ?? state.heroNames?.get(m.enemy) ?? 'them';
     for (const s of m.items.slice(0, 3)) {
