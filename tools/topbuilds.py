@@ -30,6 +30,7 @@ KEEP_DAYS = 7
 PATCH_MIN_HOURS = 24       # after a patch, wait this long before using only post-patch games
 EARLY_MIN_GAMES = 200      # ...except heroes the patch changed, who switch once they have this many
 ITEM_RELIANCE = 0.3        # a hero relies on an item their top players buy in this share of games
+THIN_HERO_GAMES = 400      # fewer top-player games than this since the patch, and a hero keeps the week
 WINDOW_SECONDS = 3 * 3600
 SETTLE_SECONDS = 8 * 3600
 REQUEST_GAP_SECONDS = 1.0
@@ -421,12 +422,21 @@ def refresh(root, log=print):
         counts = Counter(g[2] for g in data["games"] if g[1] >= patch and g[5])
         hero_since = {h: patch for h in changed if counts[h] >= EARLY_MIN_GAMES}
     by_hero = defaultdict(list)
+    every = defaultdict(list)
     by_match = defaultdict(list)
     for g in data["games"]:
         g.append({i for i, _t, _s in g[5]})  # g[6]: the items bought, for quick lookups
-        if g[1] >= hero_since.get(g[2], since) and g[5]:
-            by_hero[g[2]].append(g)
+        if g[5]:
+            every[g[2]].append(g)
+            if g[1] >= hero_since.get(g[2], since):
+                by_hero[g[2]].append(g)
         by_match[g[0]].append(g)
+    # A hero top players rarely pick keeps the whole week of games, so their build isn't read from
+    # a handful played since the patch (heroSince 0 marks them for the page's wording).
+    for h, games in every.items():
+        if len(by_hero[h]) < THIN_HERO_GAMES and len(games) > len(by_hero[h]):
+            by_hero[h] = games
+            hero_since[h] = 0
     # Each player's enemies: the players in the same match with the other result.
     enemies = {(g[0], g[3]): {p[2] for p in by_match[g[0]] if p[4] != g[4]} for g in data["games"]}
     heroes = {}
@@ -442,8 +452,10 @@ def refresh(root, log=print):
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
     os.replace(path + ".tmp", path)
+    early, wide = sum(t > 0 for t in hero_since.values()), sum(t == 0 for t in hero_since.values())
     log(f"Top builds: wrote meta builds for {len(heroes)} heroes from {out['games']} top-player games"
-        + (f"; {len(hero_since)} heroes the latest patch changed already use only games since it." if hero_since else "."))
+        + (f"; {early} heroes the latest patch changed already use only games since it" if early else "")
+        + (f"; {wide} rarely picked heroes use the whole week" if wide else "") + ".")
     return out
 
 

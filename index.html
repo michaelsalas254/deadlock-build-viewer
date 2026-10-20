@@ -1448,8 +1448,11 @@ function topBuildBlock(hero, tb) {
     el('div', { class: 'hc-label', text: 'Meta build' }),
     el('a', { class: 'hc-build-name', href: `?top=${hero.id}`, onclick: open, text: tb.saved ? tb.saved.name : `Top Players’ ${STYLE_NAMES[tb.style]} Items` }),
     el('div', { class: 'hc-meta' },
-      tb.saved && el('span', { title: `The saved build closest to what top players buy: it has ${tb.saved.covered} of the ${tb.saved.total} items they build around`, text: `Has ${tb.saved.covered}/${tb.saved.total} of top players’ core` }),
-      el('span', { class: tb.wins / tb.games >= tb.heroWinRate ? 'hc-good' : null, title: `Ascendant+ players with this playstyle won ${tb.wins} of ${tb.games} games`, text: `${STYLE_NAMES[tb.style]} style won ${pct1(tb.wins / tb.games)} of ${fmtNum(tb.games)} Ascendant+ games` })),
+      tb.saved?.record
+        ? el('span', { class: 'hc-good', title: `Players using this build won ${tb.saved.record.wins} of ${tb.saved.record.games} games ${recordSpan(tb.saved)}; all ${hero.name} players won ${pct1(tb.saved.record.heroWinRate)}`,
+          text: `Won ${pct1(tb.saved.record.wins / tb.saved.record.games)} of ${fmtNum(tb.saved.record.games)} games (${signedPct(tb.saved.record.wins / tb.saved.record.games - tb.saved.record.heroWinRate)} vs avg)` })
+        : el('span', { class: tb.wins / tb.games >= tb.heroWinRate ? 'hc-good' : null, title: `Ascendant+ players with this playstyle won ${tb.wins} of ${tb.games} games`, text: `${STYLE_NAMES[tb.style]} style won ${pct1(tb.wins / tb.games)} of ${fmtNum(tb.games)} Ascendant+ games` }),
+      tb.saved && el('span', { title: `It has ${tb.saved.covered} of the ${tb.saved.total} items top players build around`, text: `${tb.saved.covered}/${tb.saved.total} of top players’ core` })),
     el('div', { class: 'hc-actions' },
       tb.saved && el('button', { class: 'hc-id', type: 'button', title: 'Copy the build ID to search for it in the in-game build browser: you get exactly the build shown', onclick: e => copyBuildId(e, tb.saved.id) },
         el('span', { text: 'ID' }), el('b', { text: tb.saved.id })),
@@ -3093,10 +3096,18 @@ function metaPickText() {
   if (!tb || !saved) return '';
   const hero = state.hero?.name ?? 'this hero';
   const when = (tops.heroSince?.[state.hero?.id] ?? tops.sincePatch) ? 'since the latest patch' : `over the last ${tops.days} days`;
-  return `Of the saved ${hero} builds in the game, this is the closest to what Ascendant and Eternus players actually buy (${STYLE_NAMES[tb.style].toLowerCase()} style, ${fmtNum(tb.games)} games ${when}): `
-    + `it has ${saved.covered} of their ${saved.total} core items, ${saved.order >= 0.85 ? 'in nearly the same order' : 'mostly in the same order'}. `
+  const r = saved.record;
+  const proven = r ? `Of the saved ${hero} builds that match what top players buy, this one has the strongest record in real games: players using it won ${pct1(r.wins / r.games)} of ${fmtNum(r.games)} games ${recordSpan(saved)}, against ${pct1(r.heroWinRate)} for ${hero} overall. `
+    : `No saved ${hero} build has a winning record yet, so this is the one closest to what top players buy. `;
+  return proven + `It matches what Ascendant and Eternus players buy (${STYLE_NAMES[tb.style].toLowerCase()} style, ${fmtNum(tb.games)} games ${when}): `
+    + `${saved.covered} of their ${saved.total} core items, ${saved.order >= 0.85 ? 'in nearly the same order' : 'mostly in the same order'}. `
     + 'Copy Build gives you exactly this build in-game.';
 }
+// "over the last 5 days" for the window a saved build's record covers.
+const recordSpan = saved => {
+  const days = Math.max(1, Math.round((Date.now() / 1000 - (saved.recordSince ?? 0)) / 86400));
+  return `over the last ${days} ${days === 1 ? 'day' : 'days'}`;
+};
 
 // Where the top players' build comes from, and the saved build to use in-game.
 function renderTopInfo(b, images, logo) {
@@ -3219,6 +3230,12 @@ function renderPlaySummary(b) {
   if (patch) {
     row('Just patched', el('span', { class: 'ps-patch' }, `${patch.title}: ${patch.lines.slice(0, 3).join('; ')}${patch.lines.length > 3 ? `; and ${patch.lines.length - 3} more` : ''}. `,
       el('a', { href: patch.link, target: '_blank', rel: 'noopener', text: 'Patch notes' })));
+  }
+
+  const record = b.metaPick ? state.top?.saved?.record : null;
+  if (record) {
+    const wr = record.wins / record.games;
+    row('Proven', el('span', { text: `Players using this exact build won ${pct1(wr)} of ${fmtNum(record.games)} games ${recordSpan(state.top.saved)} (${signedPct(wr - record.heroWinRate)} vs ${state.hero?.name ?? 'the hero'}’s average). Picked for that record among saved builds that match what top players buy.` }));
   }
 
   const roles = ROLE_WORDS.filter(([re]) => re.test(b.name ?? ''));
