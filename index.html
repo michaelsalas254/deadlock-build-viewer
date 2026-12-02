@@ -14,7 +14,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600;700&display=swap">
-<style>
+<style id="gameFonts">
   /* Fonts and art come from the local game install via tools/extract_assets.py. */
   @font-face { font-family: "Radiance"; src: url("assets/game/fonts/radiance-regular.otf"); font-weight: 400; font-display: swap; }
   @font-face { font-family: "Radiance"; src: url("assets/game/fonts/radiance-regularitalic.otf"); font-weight: 400; font-style: italic; font-display: swap; }
@@ -26,7 +26,13 @@
   @font-face { font-family: "Retail Text"; src: url("assets/game/fonts/retailtextdemo-regular.otf"); font-weight: 400; font-display: swap; }
   @font-face { font-family: "Retail Text"; src: url("assets/game/fonts/retailtextdemo-bold.otf"); font-weight: 700; font-display: swap; }
   @font-face { font-family: "VALVE Pulp"; src: url("assets/game/fonts/valvepulp-bold.ttf"); font-weight: 400 700; font-display: swap; }
-
+</style>
+<script>
+  // The game's fonts are never published, so only a copy served from this computer or the local
+  // network (a bare name, an IP address or a .local name) asks for them. Everyone else gets Jost.
+  if (!/^([^.]*|[\d.]+|.+\.local)$/.test(location.hostname)) document.getElementById('gameFonts').remove();
+</script>
+<style>
   :root {
     color-scheme: dark;
     /* Named colors from the game's own stylesheets. */
@@ -618,6 +624,8 @@
   }
   .local-assets #tooltip { background: #13160f url("assets/game/ui/tooltips/ability/ability_tooltip_bg.webp") center / cover; }
   #tooltip.touch { pointer-events: auto; }
+  .tt-open { padding: 10px 12px 0; }
+  .tt-open .pill { width: 100%; padding: 8px 12px; }
   .tt-head { display: flex; align-items: center; gap: 10px; padding: 12px; background: linear-gradient(100deg, var(--slot-dark, #2b3532), var(--slot-darker, #1a211f)); }
   .local-assets .slot-weapon .tt-head, .local-assets .slot-vitality .tt-head, .local-assets .slot-spirit .tt-head {
     background: var(--tt-head) left top / cover no-repeat, var(--slot-darker);
@@ -1334,7 +1342,11 @@ function renderHomeShell() {
       el('h1', { class: 'build-title', text: 'Meta Builds' }),
       el('div', { class: 'hdr-btns' },
         el('input', { class: 'home-search', type: 'search', placeholder: 'Find a hero', 'aria-label': 'Find a hero', value: HOME.query,
-          oninput: e => { HOME.query = e.target.value; renderHomeGrid(); } }),
+          oninput: e => {
+            HOME.query = e.target.value;
+            if (HOME.tiers?.rank === HOME.rank && HOME.window) renderTierList();
+            renderHomeGrid();
+          } }),
         el('select', { class: 'pill', 'aria-label': 'Sort heroes', onchange: e => { HOME.sort = e.target.value; renderHomeGrid(); } },
           Object.entries(HOME_SORTS).map(([value, text]) => el('option', { value, text, selected: HOME.sort === value }))),
         el('select', { class: 'pill', 'aria-label': 'Match data from', onchange: e => { HOME.rank = e.target.value; loadHome(); } },
@@ -1531,7 +1543,12 @@ const loadMatchStats = () => once('matchStats', async () => {
 
 // Community balance talk, gathered every few hours by tools/serve.py. Missing when the page isn't
 // served by it, and then the tier list leaves the factor out.
-const loadCommunity = () => once('community', () => getJSON('data/community.json').catch(() => null));
+// An empty or old reading (Reddit often refuses automated readers) counts as missing too.
+const COMMUNITY_MAX_AGE_DAYS = 14;
+const loadCommunity = () => once('community', async () => {
+  const talk = await getJSON('data/community.json').catch(() => null);
+  return talk?.posts > 0 && Date.now() / 1000 - talk.updated < COMMUNITY_MAX_AGE_DAYS * 86400 ? talk : null;
+});
 
 const duelShare = r => (r.wins + r.draws / 2) / Math.max(1, r.wins + r.losses + r.draws);
 
@@ -2191,8 +2208,11 @@ function renderTierList() {
     .map(h => ({ hero: h, ...stats.get(h.id) }))
     .sort((a, b) => b.score - a.score);
   $('#tierNote').replaceChildren(...(mode === 'model' ? modelNote() : blendNote()), ...windowNotes(HOME.window).filter(Boolean));
+  // Searching narrows the tier list too, so the hero shows up where you're looking.
+  const query = HOME.query.trim().toLowerCase();
   $('#tierList').replaceChildren(...TIERS.map(t => {
-    const members = ranked.filter(r => r.tier === t);
+    const members = ranked.filter(r => r.tier === t && r.hero.name.toLowerCase().includes(query));
+    if (query && !members.length) return null;
     return el('section', { class: 'tier', style: `--t1:${t.colors[0]};--t2:${t.colors[1]}` },
       el('header', { class: 'tier-head' },
         el('h3', { text: `${t.key} Tier - ${t.label}` }),
@@ -2201,7 +2221,7 @@ function renderTierList() {
       el('div', { class: 'tier-body' }, members.length
         ? members.map(tierHero)
         : el('span', { class: 'tier-empty', text: 'No heroes in this tier right now.' })));
-  }));
+  }).filter(Boolean));
 }
 
 function modelNote() {
@@ -2217,8 +2237,8 @@ function modelNote() {
     `Recent games count most (worth half as much every ${halfLife} ${halfLife === 1 ? 'day' : 'days'}) and games from before a patch count ${model.best.patchWeight === 1 ? 'fully' : `${model.best.patchWeight}× per patch`}, the steadiest settings that predict the latest games best. `,
     el('b', { text: 'Accuracy check: ' }),
     `each of the last ${MODEL_TEST_DAYS} days (${fmtNum(t.games)} games) was predicted by a model fitted only on the games before it. It got each hero’s win rate within ${(t.miss * 100).toFixed(1)}% on average (luck alone accounts for ${(t.luck * 100).toFixed(1)}%) and picked the winner of ${pct1(t.called)} of games from the heroes alone. `,
-    `Duels, crowd control, utility, picks, bans and community talk only fill in for heroes with few games, weighted by how well they actually predict winning${learned.length ? ` (${listText(learned)})` : ''}. `,
-    'Hover a hero for their numbers and how sure the placement is; click to open their build. ',
+    `Duels, crowd control, utility, picks${HOME.tiers.community?.posts ? ', bans and community talk' : ' and bans'} only fill in for heroes with few games, weighted by how well they actually predict winning${learned.length ? ` (${listText(learned)})` : ''}. `,
+    heroHint('their numbers and how sure the placement is'),
   ];
 }
 
@@ -2232,7 +2252,7 @@ function blendNote() {
     `Match data is from games ${windowText(HOME.window)}; duels are ${fmtNum(fights)} simulated fights between every hero’s Phantom+ meta build at max level`,
     community ? `; community talk is ${fmtNum(community.posts)} posts and ${fmtNum(community.comments)} comments from ${community.source}, read ${relativeDay(community.updated)}. ` : '. ',
     missing.length ? `Not available right now: ${listText(missing.map(f => f.label.toLowerCase()))}. ` : '',
-    'It all recomputes after each patch. Hover a hero to see every factor; click to open their build. ',
+    'It all recomputes after each patch. ', heroHint('every factor'),
   ];
 }
 
@@ -2267,7 +2287,11 @@ async function openHeroBuild(heroId) {
   else openMetaBuild(heroId);
 }
 
-function heroTip(id) {
+// Phones can't hover, so there the first tap on a hero shows their numbers with a button to open the build.
+const noHover = matchMedia('(hover: none)').matches;
+const heroHint = what => (noHover ? `Tap a hero for ${what}, then open their build from there. ` : `Hover a hero for ${what}; click to open their build. `);
+
+function heroTip(id, fromTouch = false) {
   const r = HOME.tiers?.stats.get(id);
   const hero = HOME.tierHeroes?.find(h => h.id === id);
   if (!r || !hero) return null;
@@ -2276,6 +2300,9 @@ function heroTip(id) {
   const head = el('div', { class: 'tt-head', style: `background:linear-gradient(100deg, ${r.tier.colors[0]}, ${r.tier.colors[1]})` },
     gameImg([hero.images?.icon_image_small_webp, hero.images?.icon_image_small], { class: 'tt-icon', alt: '' }),
     el('div', { class: 'tt-title' }, el('strong', { text: hero.name }), el('span', { class: 'tt-sub', text: `${r.tier.key} Tier · ${r.tier.label}` })));
+  const open = fromTouch && el('div', { class: 'tt-open' },
+    el('button', { class: 'pill', type: 'button', text: 'Open build', onclick: () => { hideTip(); openHeroBuild(id); } }));
+  const openHint = !fromTouch && el('p', { class: 'tt-desc', text: 'Click to open their recommended build.' });
   const duelLines = d && [
     el('p', { class: 'tt-desc' }, el('b', { text: 'Wins duels against: ' }), d.best.map(name).join(', ')),
     el('p', { class: 'tt-desc' }, el('b', { text: 'Loses duels against: ' }), d.worst.map(name).join(', ')),
@@ -2284,7 +2311,7 @@ function heroTip(id) {
     const { coef } = HOME.tiers;
     const coefTotal = PRIOR_FACTORS.reduce((s, k) => s + Math.abs(coef[k]), 0) || 1;
     const margin = 1.96 * r.sd / 4; // ≈ 95% range, converted from the logit scale near 50%
-    return el('div', {}, head,
+    return el('div', {}, head, open,
       el('div', { class: 'tt-sec' },
         el('div', { class: 'tt-stats big' }, statRow({ value: signedPct(r.effect), label: 'to their team’s chance of winning' })),
         r.moved && el('p', { class: `tt-move ${r.moved.dir}`, text: `${r.moved.dir === 'up' ? '▲' : '▼'} ${moveText(r)}` }),
@@ -2299,18 +2326,18 @@ function heroTip(id) {
       el('div', { class: 'tt-sec' },
         el('p', { class: 'tt-desc', style: 'margin-bottom:6px' }, el('b', { text: 'Other factors' }),
           ` (learned weights; they decide ${pct(1 - r.dataShare)} of this placement)`),
-        el('div', { class: 'tf-list' }, PRIOR_FACTORS.map(k => factorRow({ label: FACTOR_LABELS[k], about: FACTOR_ABOUT[k] }, r.factors[k], factorText(k, r), Math.abs(coef[k]) / coefTotal))),
+        el('div', { class: 'tf-list' }, PRIOR_FACTORS.filter(k => k !== 'community' || HOME.tiers.community?.posts).map(k => factorRow({ label: FACTOR_LABELS[k], about: FACTOR_ABOUT[k] }, r.factors[k], factorText(k, r), Math.abs(coef[k]) / coefTotal))),
         duelLines,
-        el('p', { class: 'tt-desc', text: 'Click to open their recommended build.' })));
+        openHint));
   }
   const weightSum = HOME.tiers.used.reduce((s, f) => s + f.weight, 0);
-  return el('div', {}, head,
+  return el('div', {}, head, open,
     el('div', { class: 'tt-sec' },
       el('div', { class: 'tf-list' }, HOME.tiers.used.map(f => factorRow(f, r.factors[f.key], factorText(f.key, r), f.weight / weightSum))),
       el('p', { class: 'tt-desc', style: 'margin-top:8px', text: 'Bars show how far above (green) or below (red) the average hero they are.' }),
       duelLines,
       d?.simplified.length > 0 && el('p', { class: 'tt-desc' }, el('b', { text: 'Not fully simulated: ' }), d.simplified.join(', ')),
-      el('p', { class: 'tt-desc', text: 'Click to open their recommended build.' })));
+      openHint));
 }
 
 // What the latest patch changed for a hero, and what the games since say it did to them.
@@ -2546,7 +2573,8 @@ function renderRoster(plan, entries, all) {
       all.mode === 'model'
         ? `${total} heroes, from the tier list’s strength model (${fmtNum(all.model.matches)} recent matches). Because your rank isn’t known, each hero counts at the average of their all-ranks and Phantom+ strength. `
         : [`${total} heroes, from the approximate tier list: the local match sample isn’t available, so the strength model couldn’t run. `, localDataHint(), ' '],
-      'Locked heroes are skipped, and the roster always keeps at least 3 non-NEW heroes so it can queue. It updates on its own as the meta shifts. Hover a hero for their numbers; click one to open their build.'));
+      'Locked heroes are skipped, and the roster always keeps at least 3 non-NEW heroes so it can queue. It updates on its own as the meta shifts. ',
+      heroHint('their numbers')));
 }
 
 /* ---------- counter picks ---------- */
@@ -4433,7 +4461,7 @@ function showTip(anchor, fromTouch = false) {
   const [kind, id, tier] = anchor.dataset.tip.split(':');
   const note = anchor.dataset.note || null;
   const content = kind === 'item' ? itemTip(Number(id), note, Number(anchor.dataset.imbue) || null)
-    : kind === 'hero' ? heroTip(Number(id))
+    : kind === 'hero' ? heroTip(Number(id), fromTouch)
     : kind === 'tier' ? tierTip(id)
     : abilityTip(Number(id), tier == null ? null : Number(tier), note);
   if (!content) return;
@@ -4481,6 +4509,16 @@ document.addEventListener('focusin', e => {
   if (anchor && lastPointer !== 'touch') showTip(anchor);
 });
 document.addEventListener('focusout', e => { if (e.target === tipAnchor && lastPointer !== 'touch') hideTip(); });
+// Heroes are buttons that open a build, so a tap would leave before their numbers could be read: the
+// first tap shows them instead, and a second tap (or the button in the tooltip) opens the build.
+// Clicks from a keyboard or screen reader (detail 0) open it straight away.
+document.addEventListener('click', e => {
+  if (lastPointer !== 'touch' || !e.detail) return;
+  const anchor = e.target.closest('[data-tip^="hero:"]');
+  if (!anchor || anchor === tipAnchor) return;
+  showTip(anchor, true);
+  if (tipAnchor === anchor) e.stopPropagation();
+}, true);
 document.addEventListener('click', e => {
   if (lastPointer !== 'touch') return;
   if (tip.contains(e.target)) return;
@@ -4520,8 +4558,20 @@ async function copyText(text) {
   }
 }
 
+// The build ID in what was typed or pasted: a number on its own or in some text, or a link. A link's
+// ID is its id=... or a whole number in its path, never digits from a name ("michaelsalas254").
+function buildIdFrom(raw) {
+  const text = String(raw).trim();
+  const param = /[?&]id=(\d+)/i.exec(text);
+  if (param) return param[1];
+  if (/^(https?:\/\/|[\w-]+(\.[\w-]+)+\/)/i.test(text)) return /\/(\d+)(?=[/?#]|$)/.exec(text)?.[1] ?? null;
+  return /\d+/.exec(text)?.[0] ?? null;
+}
+
 function go(raw) {
-  const id = String(raw).match(/\d+/)?.[0];
+  const id = buildIdFrom(raw);
+  const top = !id && /[?&]top=(\d+)/.exec(raw)?.[1]; // a link to a hero's meta build
+  if (top) return goTop(Number(top));
   if (!id) {
     showStatus('error', 'That doesn’t look like a build ID', 'Build IDs are numbers, like 439842.');
     $('#build').hidden = true;
@@ -4540,9 +4590,10 @@ function route() {
   const top = params.get('top');
   const page = params.get('view');
   const view = id && /^\d+$/.test(id) ? 'build' : top && /^\d+$/.test(top) ? 'top' : page === 'roster' || page === 'counter' ? page : 'home';
-  $('#navHome').toggleAttribute('aria-current', view === 'home');
-  $('#navRoster').toggleAttribute('aria-current', view === 'roster');
-  $('#navCounter').toggleAttribute('aria-current', view === 'counter');
+  for (const [link, name] of [['#navHome', 'home'], ['#navRoster', 'roster'], ['#navCounter', 'counter']]) {
+    if (view === name) $(link).setAttribute('aria-current', 'page');
+    else $(link).removeAttribute('aria-current');
+  }
   if (view !== 'counter') $('#counter').hidden = true;
   if (view === 'counter') {
     showCounter();

@@ -18,7 +18,8 @@ capacity, so in practice a rebuild lands every few hours. Each rebuild:
 - rebuilds each hero's meta build from Ascendant+ players' purchases (`tools/topbuilds.py`), and
   picks the saved in-game build closest to it (`tools/savedbuilds.py`): the meta build pages show
   that saved build exactly as the game does, so Copy Build gives you the same build in-game
-- re-reads community balance talk every 6 hours (`tools/community.py`)
+- re-reads community balance talk every 6 hours (`tools/community.py`); when Reddit refuses, the last
+  good reading is kept for up to two weeks, then the tier list leaves community talk out
 - mirrors hero, item and ability art that changed in a game update (`tools/mirror_art.py`)
 - precomputes what the first screens show, so visits draw instantly (`tools/snapshot.mjs`)
 - publishes the site to GitHub Pages, then checks what it published (`tools/check_site.py`) and

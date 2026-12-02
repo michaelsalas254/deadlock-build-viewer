@@ -99,6 +99,9 @@ def main():
             print(f"Note: the game is on version {live} but the site's art is from version {art}; images come from deadlock-api.com until the next rebuild.")
     except Exception:
         pass
+    # Not a problem that needs an alert: the tier list leaves community talk out until it can be read.
+    if not (((snap.get("tiers") or {}).get("all") or {}).get("community") or {}).get("posts"):
+        print("::warning::Reddit's balance talk couldn't be read lately, so the tier list is leaving it out.")
     for line in found:
         print(f"PROBLEM: {line}.")
     if not found:

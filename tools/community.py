@@ -13,6 +13,7 @@ import html
 import json
 import os
 import re
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -106,6 +107,8 @@ def score_text(text, pats, tally):
 
 
 def collect(log=print):
+    """Read and tally the week's talk. Raises RuntimeError when Reddit gave nothing to read, so a
+    refused reading never replaces the last good one."""
     heroes = json.loads(fetch(f"{API}/assets/heroes?only_active=true"))
     pats = hero_patterns(heroes)
     since = time.time() - MAX_AGE_DAYS * 86400
@@ -125,6 +128,8 @@ def collect(log=print):
                     posts[link] = (title, text)
         except (urllib.error.URLError, OSError) as err:
             log(f"Community: couldn't read {url.split('?')[0]} ({err})")
+    if not posts:
+        raise RuntimeError("Reddit returned no posts")
 
     tally = {}
     for title, text in posts.values():
@@ -162,13 +167,18 @@ def main():
     # Judged by the time saved in the file: restored caches don't always keep file timestamps.
     try:
         with open(args.out, encoding="utf-8") as f:
-            updated = json.load(f).get("updated", 0)
+            saved = json.load(f)
+        # An empty reading (saved by older versions of this script) is never fresh.
+        updated = saved.get("updated", 0) if saved.get("posts") else 0
         if args.max_age_hours and time.time() - updated < args.max_age_hours * 3600:
             print("Community discussion is still fresh; not re-reading it.")
             return
     except (OSError, ValueError):
         pass
-    result = collect()
+    try:
+        result = collect()
+    except RuntimeError as err:
+        sys.exit(f"{err}; keeping the last good reading, if there is one.")
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(result, f, indent=1)
